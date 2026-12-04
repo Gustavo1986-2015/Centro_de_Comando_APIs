@@ -39,7 +39,11 @@ const elementos = {};
 function nodo(id) {
   let texto = '';
   let html = '';
+  // v1.9.13: classList recuerda las clases (sale en "clases"), para ver un
+  // resaltado como el de la tarjeta de alertas sin posición.
+  const clases = new Set();
   return {
+    clases,
     id, value: '', style: {}, dataset: {}, options: [], children: [],
     // v1.9.11: como en el navegador, asignar innerHTML reemplaza los hijos
     // (si no, una llamada que el arnés repite acumulaba filas).
@@ -47,7 +51,12 @@ function nodo(id) {
     set innerHTML(v) { html = String(v); this.children = []; },
     get textContent() { return texto; },
     set textContent(v) { texto = String(v); if (id === '_div') this.innerHTML = escapar(v); },
-    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    classList: {
+      add: (...c) => c.forEach(x => clases.add(x)),
+      remove: (...c) => c.forEach(x => clases.delete(x)),
+      toggle: (c, forzar) => { const si = forzar === undefined ? !clases.has(c) : !!forzar; if (si) clases.add(c); else clases.delete(c); return si; },
+      contains: c => clases.has(c),
+    },
     addEventListener() {}, setAttribute() {}, appendChild(h) { this.children.push(h); return h; }, querySelectorAll: () => [],
     querySelector: () => null, focus() {}, select() {},
   };
@@ -149,7 +158,7 @@ function anidado(n) {
   }
   fs.writeFileSync(salida, JSON.stringify({ resultados, fetch: pedidos, consola, ubicacion: window.location.href, almacen,
     elementos: Object.fromEntries(Object.entries(elementos).map(([k, v]) => [k, { innerHTML: v.innerHTML, value: v.value, textContent: v.textContent, style: v.style,
-      hijos: v.children.map(h => h.innerHTML),
+      hijos: v.children.map(h => h.innerHTML), clases: [...(v.clases || [])],
       // v1.9.11: el HTML de todo lo colgado debajo (p. ej. overlay → modal).
       anidado: anidado(v) }])) }, null, 1));
 })().catch(e => { process.stderr.write(String(e.stack || e)); process.exit(1); });

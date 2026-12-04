@@ -122,6 +122,14 @@
                     <svg class="sparkline" id="spark-retries" viewBox="0 0 120 30" preserveAspectRatio="none"></svg>
                 </div>
             </div>
+            <!-- v1.9.13 (B): alertas que salieron sin posición en las últimas 24 h. -->
+            <div class="card card-alertas-sin-posicion" id="card-alertas-sin-posicion" data-metric="alertas_sin_posicion"
+                 style="cursor: pointer;" onclick="irAAlertasSinPosicion()"
+                 title="Alertas que salieron sin posición en las últimas 24 h: RC las acepta y las descarta, no llegan a SIMON. Clic para ver el detalle.">
+                <div class="card-title">Alertas sin posición (24 h)</div>
+                <div class="card-value" id="val-alertas-sin-posicion">0</div>
+                <div class="card-subvalor" id="val-alertas-sin-posicion-detalle" style="font-size:0.72rem; color:var(--color-gray);">RC las descarta: no llegan a SIMON</div>
+            </div>
             <div class="card" style="border-top: 4px solid #14b8a6;" title="Latencia Push: Tiempo exacto (en milisegundos) que demora nuestra API en responder con código 200/202 OK al proveedor al recibir un evento webhook.">
                 <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
                     <div class="card-title" style="margin-bottom: 0;"
@@ -193,6 +201,41 @@
                     </thead>
                     <tbody id="recent-table-body">
                         <!-- Las filas se insertan vía JS -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- v1.9.13 (B): alertas sin posición de las últimas 24 h. Solo lectura. -->
+        <div class="recent-section" id="seccion-alertas-sin-posicion" style="margin-top: 2rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem; flex-wrap: wrap; gap: 0.6rem;">
+                <div>
+                    <h2 style="margin: 0;">Alertas sin posición <span style="font-size: 0.85rem; font-weight: normal; color: var(--color-gray);">últimas 24 h</span></h2>
+                    <p style="margin: 0.3rem 0 0; font-size: 0.8rem; color: var(--color-gray);">Salieron a RC con latitud y longitud "0": RC responde OK y las descarta, no llegan a SIMON.
+                        Un sello que tomó la posición de su tracker no aparece acá.</p>
+                </div>
+                <div style="display: flex; gap: 0.6rem; align-items: center;">
+                    <select id="filtro-alertas-sin-posicion" onchange="renderAlertasSinPosicion()" title="Filtrar por integración"
+                            style="background: var(--color-gray-dark); color: white; border: 1px solid var(--color-gray); border-radius: 4px; padding: 4px 8px; cursor: pointer;">
+                        <option value="all" style="color: black; background: white;">Todas las integraciones</option>
+                    </select>
+                    <button class="btn-save" onclick="exportarAlertasSinPosicion()" style="background: #10B981; color: white; padding: 4px 8px;" title="Descargar en CSV (se abre con Excel)">📥 CSV</button>
+                </div>
+            </div>
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Integración</th>
+                            <th>Patente</th>
+                            <th>Código</th>
+                            <th>Fecha de lectura (UTC)</th>
+                            <th>Estado</th>
+                            <th>idJob</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabla-alertas-sin-posicion">
+                        <tr><td colspan="6" style="color: var(--color-gray);">Cargando...</td></tr>
                     </tbody>
                 </table>
             </div>

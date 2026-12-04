@@ -267,6 +267,9 @@ def _opciones_de_modulo(c) -> dict:
         "module_options_detalle": detalle,
         "module_options_grupos": grupos,
     }
+    # v1.9.13: el texto de la marca ⚠, si el módulo lo declara.
+    if getattr(modulo, "AVISO_DUPLICA_RC", None):
+        salida["module_options_aviso_duplica"] = modulo.AVISO_DUPLICA_RC
     if getattr(modulo, "USA_CREDENCIALES_API", False):
         salida["module_credentials_grupo"] = getattr(modulo, "GRUPO_CREDENCIALES", None) or "API del proveedor"
         # El client_id se muestra (es un nombre, ej. "Envios Assistcargo");
@@ -344,26 +347,41 @@ def _guardar_credenciales_de_modulo(conf, credenciales: dict) -> None:
 
 
 def _validar_opciones_de_modulo(conf, opciones: dict) -> dict:
-    """Solo interruptores conocidos y booleanos: lo demás se rechaza con motivo."""
+    """
+    Solo interruptores conocidos y booleanos, y parámetros enteros dentro de
+    sus límites (v1.9.13): lo demás se rechaza con motivo.
+    """
     modulo = registry.modulo_dedicado(conf.provider_name)
     if modulo is None:
         raise HTTPException(
             status_code=400,
             detail=f"{conf.provider_name}/{conf.env} no es una integración dedicada: no tiene interruptores.",
         )
-    desconocidas = sorted(set(opciones) - set(modulo.INTERRUPTORES))
-    if desconocidas:
+    errores = registry.errores_de_opciones(modulo, opciones)
+    if errores.get("desconocidas"):
         raise HTTPException(
             status_code=400,
-            detail=f"{conf.provider_name}/{conf.env}: interruptores desconocidos {desconocidas}.",
+            detail=f"{conf.provider_name}/{conf.env}: interruptores desconocidos {errores['desconocidas']}.",
         )
-    no_booleanas = sorted(k for k, v in opciones.items() if not isinstance(v, bool))
-    if no_booleanas:
+    if errores.get("no_booleanas"):
         raise HTTPException(
             status_code=400,
-            detail=f"{conf.provider_name}/{conf.env}: {no_booleanas} tienen que ser true o false.",
+            detail=f"{conf.provider_name}/{conf.env}: {errores['no_booleanas']} tienen que ser true o false.",
+        )
+    if errores.get("fuera_de_rango"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"{conf.provider_name}/{conf.env}: {errores['fuera_de_rango']} tienen que ser números "
+                   f"enteros dentro de su rango.",
         )
     return modulo.opciones_efectivas(opciones)
+
+
+def _texto_opcion(valor) -> str:
+    """Un interruptor como SÍ/NO; un parámetro (v1.9.13), con su valor."""
+    if isinstance(valor, bool):
+        return "SÍ" if valor else "NO"
+    return str(valor)
 
 
 # Cuántos caracteres de la clave del webhook se muestran en el panel.
@@ -530,7 +548,7 @@ def _aplicar_configs(updates: List[ConfigUpdate]):
                     )
                     if nuevas != anteriores:
                         cambios = ", ".join(
-                            f"{k}: {'SÍ' if anteriores[k] else 'NO'} -> {'SÍ' if v else 'NO'}"
+                            f"{k}: {_texto_opcion(anteriores.get(k))} -> {_texto_opcion(v)}"
                             for k, v in nuevas.items() if anteriores.get(k) != v
                         )
                         logger.warning(f"Interruptores de {conf.provider_name}/{conf.env} cambiados: {cambios}.")

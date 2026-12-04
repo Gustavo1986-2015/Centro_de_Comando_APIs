@@ -107,7 +107,9 @@ def test_los_interruptores_coinciden_con_los_valores_por_defecto_del_modulo():
     # v1.9.10: el YAML del servidor es anterior a "velocidad_equipos". Sin la
     # clave, el módulo usa su valor por defecto: apagado, como en v1.9.9.
     # v1.9.11 suma "enviar_sin_posicion": sin la clave, encendido.
-    assert set(modulo.INTERRUPTORES) - set(opciones) == {"velocidad_equipos", "enviar_sin_posicion"}
+    # v1.9.13 suma "posicion_padre_sellos": sin la clave, encendido.
+    assert set(modulo.INTERRUPTORES) - set(opciones) == {"velocidad_equipos", "enviar_sin_posicion",
+                                                         "posicion_padre_sellos"}
     assert modulo.opciones_efectivas(opciones)["velocidad_equipos"] is False
     assert modulo.opciones_efectivas(opciones)["enviar_sin_posicion"] is True
 

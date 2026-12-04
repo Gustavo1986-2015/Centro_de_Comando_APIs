@@ -57,8 +57,8 @@ global.allRecentEvents = [];
 global._opcionesModuloAbiertas = new Set();
 global._COLUMNAS_CONFIG = 15;
 global._contenidoEnviadoRC = () => ({ titulo: '', payload: null, nota: '' });
-for (const f of ['_escapeHtml', '_anchoUsuarioRc', '_escAttr', '_botonReintentoFallidos', '_selectorMotorCola', 'esPull', '_modoAuthWebhook', '_selectorAuthWebhook', '_opcionesDeModulo', '_credencialesDeModulo',
-                 '_celdaClaveWebhook', '_selectorCeros', '_botonOpcionesDeModulo', 'loadConfig', 'renderRecentTable']) {
+for (const f of ['_escapeHtml', '_anchoUsuarioRc', '_escAttr', '_botonReintentoFallidos', '_selectorMotorCola', 'esPull', '_modoAuthWebhook', '_selectorAuthWebhook', '_opcionesDeModulo', '_esParametroNumerico', '_credencialesDeModulo',
+                 '_celdaClaveWebhook', '_selectorCeros', '_botonOpcionesDeModulo', 'loadConfig', 'renderRecentTable', '_marcasDePosicion', '_textoPosicionOrigen']) {
   const codigo = extraer(f);
   const asincrona = codigo.startsWith('async');
   eval(`global.${f} = ` + codigo.replace(asincrona ? `async function ${f}` : `function ${f}`,

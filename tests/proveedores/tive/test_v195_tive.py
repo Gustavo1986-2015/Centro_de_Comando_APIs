@@ -237,4 +237,4 @@ def test_el_panel_lo_muestra_con_su_descripcion(app_tive):
     tive = next(c for c in app_tive.get("/api/config").json() if c["provider_name"] == "TIVE")
     assert tive["module_options"]["posiciones_equipos"] is False
     assert tive["module_options_labels"]["posiciones_equipos"] == (
-        "Posiciones de equipos (duplica RC si no se pidió la baja)")
+        "Posiciones de equipos (duplica solo con un webhook directo a RC activo)")   # v1.9.13 (E)

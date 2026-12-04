@@ -9,16 +9,26 @@ cola y el envío a RC son los comunes.
 
 QUÉ SE ENVÍA
 
-Tive ya está integrado con Recurso Confiable por otro webhook, con los datos
-de los trackers. El hub solo manda lo que RC no tiene:
+Hasta el 02/12/2026 Tive tenía además un webhook directo a Recurso Confiable
+con los datos de los trackers, y el hub solo mandaba lo que RC no tenía. Desde
+ese día el webhook directo está dado de baja y TODO el tráfico de Tive pasa
+por el hub. Los interruptores:
 
   - posiciones de tramos de terceros (contenedor; aéreo cuando aparezca)
   - alertas de beacons
-  - alertas de trackers, SOLO si se activa su interruptor (hoy duplicaría RC)
-  - posiciones de equipos (trackers y beacons), SOLO si se activa su
-    interruptor (v1.9.5; hoy duplicaría RC)
+  - alertas de trackers y posiciones de equipos (trackers y beacons):
+    encendidos es lo normal; solo duplicarían si alguien vuelve a activar un
+    webhook directo de Tive a RC. Los valores por defecto no cambiaron
+    (apagados): se encienden en la configuración de la integración.
 
-Mientras RC directo siga activo, las posiciones de los equipos no se envían.
+SELLOS SIN POSICIÓN (v1.9.13)
+
+Un sello que informa un evento sin coordenadas (un corte de sello) sale con la
+posición REAL de su tracker, que viaja en el mismo contenedor, si hay una
+lectura del tracker a no más de la ventana configurada (30 min por defecto).
+Es lo que hacía el webhook directo. El mecanismo es genérico
+(app/core/posicion_vinculada.py); acá solo se declara quién es el tracker de un
+sello y qué eventos califican. Interruptor "posicion_padre_sellos".
 
 SIN POSICIÓN (v1.9.11)
 
@@ -59,7 +69,9 @@ from datetime import datetime, timezone
 
 import dateutil.parser
 
+from app.core import posicion_vinculada
 from app.core.contrato import filtrar_validos
+from app.providers import registry
 from app.providers.tive import estado, velocidad
 from app.schemas.canonical import RCCanonicalModel
 
@@ -72,35 +84,51 @@ PROVEEDOR = "tive"
 INTERRUPTORES = {
     "posiciones_terceros": True,
     "alertas_beacons": True,
-    # Apagado: RC ya recibe las alertas de los trackers por su propio webhook.
-    # Encenderlo sin pedir antes la baja en RC las duplicaría.
+    # Apagado por defecto (valor histórico). Desde la baja del webhook directo
+    # de Tive a RC (02/12/2026) lo normal es encenderlo: solo duplicaría si
+    # alguien vuelve a activar un webhook directo.
     "alertas_trackers": False,
     # v1.9.4. Apagado hasta que se carguen las credenciales de la API de Tive.
     # Encendido, un tramo de contenedor sin par queda retenido y el resolutor
     # consulta el nombre del tracker (app/providers/tive/resolutor.py).
     "resolver_nombres_api": False,
-    # v1.9.5. Apagado: las posiciones de trackers y beacons llegan a SIMON por
-    # el webhook directo de RC. Se enciende el día que se dé de baja.
+    # v1.9.5. Apagado por defecto (valor histórico). Desde la baja del webhook
+    # directo de Tive a RC lo normal es encenderlo.
     "posiciones_equipos": False,
     # v1.9.10. Apagado: comportamiento exacto de v1.9.9 (sin velocidad, a RC
-    # le llega "0"). Encendido: velocidad estimada de trackers y beacons,
-    # para SIMON, el día que se apague el webhook directo de Tive a RC.
+    # le llega "0"). Encendido (lo normal desde la baja del webhook directo):
+    # velocidad estimada de trackers y beacons, para SIMON.
     "velocidad_equipos": False,
     # v1.9.11. ENCENDIDO (decisión del usuario): cuando Tive no puede ubicar el
     # equipo manda la ubicación vacía con datos válidos; se envía a RC con
     # latitud y longitud 0 (en la cola quedan NULL). Apagado: v1.9.10, se
     # descarta por falta de coordenadas.
     "enviar_sin_posicion": True,
+    # v1.9.13. ENCENDIDO (aprobado por el usuario): un sello sin posición sale
+    # con la posición real de su tracker, si hay una lectura dentro de la
+    # ventana. Apagado: v1.9.12, sale sin posición.
+    "posicion_padre_sellos": True,
+}
+
+# v1.9.13: parámetros numéricos del módulo, en la misma configuración que los
+# interruptores (contrato en app/providers/registry.py).
+PARAMETROS = {
+    "ventana_posicion_padre_min": {
+        "defecto": posicion_vinculada.VENTANA_MIN_POR_DEFECTO,
+        "minimo": posicion_vinculada.VENTANA_MIN_MINIMA,
+        "maximo": posicion_vinculada.VENTANA_MIN_MAXIMA,
+    },
 }
 
 DESCRIPCION_INTERRUPTORES = {
     "posiciones_terceros": "Posiciones de contenedores y aéreas",
     "alertas_beacons": "Alertas de beacons",
-    "alertas_trackers": "Alertas de trackers (duplica RC si no se pidió la baja)",
+    "alertas_trackers": "Alertas de trackers (duplica solo con un webhook directo a RC activo)",
     "resolver_nombres_api": "Resolver nombres con la API de Tive",
-    "posiciones_equipos": "Posiciones de equipos (duplica RC si no se pidió la baja)",
+    "posiciones_equipos": "Posiciones de equipos (duplica solo con un webhook directo a RC activo)",
     "velocidad_equipos": "Velocidad estimada de equipos",
     "enviar_sin_posicion": "Enviar eventos sin posición",
+    "posicion_padre_sellos": "Sellos sin posición: usar la del tracker del envío",
 }
 
 # v1.9.11: cómo se ve cada interruptor en Configuración (contrato en
@@ -118,8 +146,9 @@ DETALLE_INTERRUPTORES = {
     "posiciones_equipos": {
         "grupo": GRUPO_ENVIO, "duplica_rc": True,
         "titulo": "Enviar posiciones de trackers y sellos",
-        "ayuda": "RC ya las recibe por el webhook directo de Tive: encender solo cuando se dé de baja, si no "
-                 "llegan duplicadas a SIMON. Apagado: van solo por el webhook directo.",
+        "ayuda": "Encendido es lo normal: desde el 02/12/2026 el webhook directo de Tive a RC está dado de "
+                 "baja y estas posiciones llegan a SIMON solo por el hub. Duplicarían únicamente si alguien "
+                 "vuelve a activar un webhook directo de Tive a RC. Apagado: no se envían.",
     },
     "alertas_beacons": {
         "grupo": GRUPO_ENVIO, "duplica_rc": False,
@@ -130,8 +159,9 @@ DETALLE_INTERRUPTORES = {
     "alertas_trackers": {
         "grupo": GRUPO_ENVIO, "duplica_rc": True,
         "titulo": "Enviar alertas de trackers",
-        "ayuda": "RC ya las recibe por el webhook directo de Tive: encender solo cuando se dé de baja. "
-                 "Apagado: van solo por el webhook directo.",
+        "ayuda": "Encendido es lo normal: desde el 02/12/2026 el webhook directo de Tive a RC está dado de "
+                 "baja y estas alertas llegan a SIMON solo por el hub. Duplicarían únicamente si alguien "
+                 "vuelve a activar un webhook directo de Tive a RC. Apagado: no se envían.",
     },
     "enviar_sin_posicion": {
         "grupo": GRUPO_ENVIO, "duplica_rc": False,
@@ -139,10 +169,19 @@ DETALLE_INTERRUPTORES = {
         "ayuda": "Cuando Tive no puede ubicar el equipo manda la ubicación vacía con temperatura u otros datos. "
                  "Encendido: se envían a RC con latitud y longitud 0. Apagado: se descartan.",
     },
+    "posicion_padre_sellos": {
+        "grupo": GRUPO_ENVIO, "duplica_rc": False,
+        "titulo": "Sellos sin posición: usar la del tracker del envío",
+        "ayuda": "Si un sello informa un evento sin coordenadas (por ejemplo, un corte de sello), sale con la "
+                 "posición real de su tracker, que viaja en el mismo contenedor, si es de hasta N minutos de "
+                 "diferencia (N: la ventana de abajo, 30 por defecto). Es lo mismo que hacía el webhook "
+                 "directo de Tive a RC. Apagado: sale sin posición y RC la descarta.",
+    },
     "velocidad_equipos": {
         "grupo": GRUPO_CALCULOS, "duplica_rc": False,
         "titulo": "Calcular velocidad estimada de los equipos",
-        "ayuda": "Velocidad entre dos lecturas del mismo equipo (umbral 5 m). Encender junto con «Enviar "
+        "ayuda": "Velocidad entre dos lecturas del mismo equipo (umbral 5 m), para SIMON. Encendido es lo "
+                 "normal desde la baja del webhook directo de Tive a RC (02/12/2026), junto con «Enviar "
                  "posiciones de trackers y sellos». Apagado: a RC va 0.",
     },
     "resolver_nombres_api": {
@@ -152,6 +191,21 @@ DETALLE_INTERRUPTORES = {
                  "usuario y secreto de la API. Apagado: ese tramo se descarta.",
     },
 }
+
+# v1.9.13: cómo se ve cada parámetro numérico en Configuración. "junto_a": se
+# dibuja después de ese interruptor.
+DETALLE_PARAMETROS = {
+    "ventana_posicion_padre_min": {
+        "grupo": GRUPO_ENVIO, "junto_a": "posicion_padre_sellos", "unidad": "min",
+        "titulo": "Ventana para la posición del tracker (minutos)",
+        "ayuda": "Diferencia máxima, antes o después, entre el evento del sello y la lectura del tracker que "
+                 "se usa. De 5 a 120; por defecto 30. Sin lectura en la ventana, el evento sale sin posición.",
+    },
+}
+
+# v1.9.13: el aviso de la marca ⚠ en los interruptores que duplicarían RC.
+AVISO_DUPLICA_RC = ("Solo duplica si alguien vuelve a activar un webhook directo de Tive a RC "
+                    "(dado de baja el 02/12/2026)")
 
 # El panel muestra el formulario de credenciales de la API solo para módulos
 # que lo declaren (ver app/api/routers/admin_config.py).
@@ -168,12 +222,18 @@ CODIGO_POSICION = "1"
 
 
 def opciones_efectivas(module_options) -> dict:
-    """Los interruptores guardados, con los valores por defecto donde falten."""
+    """
+    Los interruptores y parámetros guardados, con los valores por defecto donde
+    falten (v1.9.13: o donde un parámetro esté fuera de sus límites).
+    """
     efectivas = dict(INTERRUPTORES)
     for clave in INTERRUPTORES:
         valor = (module_options or {}).get(clave) if isinstance(module_options, dict) else None
         if isinstance(valor, bool):
             efectivas[clave] = valor
+    for clave, definicion in PARAMETROS.items():
+        valor = (module_options or {}).get(clave) if isinstance(module_options, dict) else None
+        efectivas[clave] = registry.parametro_efectivo(definicion, valor)
     return efectivas
 
 
@@ -587,6 +647,104 @@ def _calcular_velocidad(env: str, payload) -> "velocidad.Resultado | None":
     return resultado
 
 
+# ── Sellos sin posición: la del tracker del envío (v1.9.13, punto D) ─────────
+#
+# El mecanismo (elegir la lectura, aplicarla, las líneas de consola) es
+# genérico: app/core/posicion_vinculada.py. Acá va lo propio de Tive: qué es un
+# tracker (DeviceId numérico, IMEI), de dónde sale el tracker de un sello, qué
+# eventos califican y la memoria de lecturas (estado.posiciones_trackers).
+
+def _imei(valor) -> str | None:
+    texto = _texto(valor)
+    return texto if texto and texto.isdigit() else None
+
+
+def _memorizar_posicion_tracker(env: str, payload, ingest_id: str | None) -> None:
+    """
+    Toda lectura real de un tracker (posición o alerta con coordenadas), se
+    envíe o no, sin importar los interruptores. Los tramos de contenedor no
+    cuentan: no son una lectura del tracker.
+    """
+    imei = _imei(_id_equipo(payload))
+    if not imei:
+        return
+    metodo = _texto(_g(payload, "Location", "LocationMethod"))
+    if metodo and metodo.lower() == METODO_MARITIMO:
+        return
+    lat = _numero(_g(payload, "Location", "Latitude"))
+    lon = _numero(_g(payload, "Location", "Longitude"))
+    momento = _fecha(payload)
+    if lat is None or lon is None or momento is None or (lat == 0 and lon == 0):
+        return
+    patente = (_texto(payload.get("DeviceName")) or _texto(_g(payload, "Alert", "DeviceName"))
+               or estado.nombre_de(env, imei))
+    estado.guardar_posicion_tracker(env, imei, patente, momento, lat, lon, metodo, ingest_id)
+
+
+def _valor_de_alerta(payload) -> dict:
+    """AlertValue como objeto. Tive lo manda como TEXTO que a veces es JSON
+    (medido: SealTampered '{"SealStatus":1,"ParentDeviceId":"8678..."}')."""
+    import json
+    for valor in (payload.get("AlertValue"), _g(payload, "Alert", "AlertValue")):
+        if isinstance(valor, dict):
+            return valor
+        if isinstance(valor, str) and valor.strip().startswith("{"):
+            try:
+                leido = json.loads(valor)
+            except ValueError:
+                continue
+            if isinstance(leido, dict):
+                return leido
+    return {}
+
+
+def _tracker_del_sello(env: str, payload) -> posicion_vinculada.Vinculado:
+    """
+    El tracker de un sello, en orden: ParentDeviceId de AlertValue,
+    Shipment.DeviceId si es un IMEI, el único IMEI de Shipment.DeviceIds. Con
+    más de un tracker en el envío y ninguno declarado, no hay tracker.
+    """
+    def vinculado(imei, como):
+        return posicion_vinculada.Vinculado(imei, estado.nombre_de(env, imei), como, etiqueta="tracker")
+
+    padre = _imei(_valor_de_alerta(payload).get("ParentDeviceId"))
+    if padre:
+        return vinculado(padre, "ParentDeviceId")
+    envio = payload.get("Shipment") if isinstance(payload.get("Shipment"), dict) else {}
+    principal = _imei(envio.get("DeviceId"))
+    if principal:
+        return vinculado(principal, "Shipment.DeviceId")
+    imeis = []
+    for device_id in envio.get("DeviceIds") or []:
+        imei = _imei(device_id)
+        if imei and imei not in imeis:
+            imeis.append(imei)
+    if len(imeis) == 1:
+        return vinculado(imeis[0], "Shipment.DeviceIds")
+    if imeis:
+        return posicion_vinculada.Vinculado(
+            motivo=f"el envío tiene {len(imeis)} trackers y el evento no dice cuál es el suyo", etiqueta="tracker")
+    return posicion_vinculada.Vinculado(motivo="sin ParentDeviceId y sin tracker en el envío", etiqueta="tracker")
+
+
+def _califica_posicion_del_tracker(payload) -> bool:
+    """Un evento de sello (DeviceId no numérico) sin coordenadas propias."""
+    device_id = _id_equipo(payload)
+    return bool(device_id) and not device_id.isdigit() and _sin_posicion(payload)
+
+
+def _posicion_del_tracker(env: str, payload, momento, opciones: dict) -> posicion_vinculada.Resolucion:
+    vinculado = _tracker_del_sello(env, payload)
+    lecturas = estado.posiciones_tracker(env, vinculado.id) if vinculado.id else []
+    return posicion_vinculada.resolver(momento, vinculado, lecturas, opciones["ventana_posicion_padre_min"])
+
+
+def _linea_posicion_del_tracker(env: str, resolucion, evento) -> None:
+    from app.core.alertas_sin_posicion import texto_evento
+    logger.log(logging.INFO if resolucion.usada else logging.WARNING,
+               posicion_vinculada.linea(resolucion, f"[TIVE-{env}]", texto_evento(evento), "Sello", "tracker"))
+
+
 # ── Clasificación ────────────────────────────────────────────────────────────
 
 def _candidatos_alerta(env: str, payload, opciones: dict) -> list[tuple]:
@@ -802,6 +960,9 @@ def _procesar(payload, env: str, module_options, ingest_id: str) -> list[RCCanon
     # sirve para resolver después la patente de un tramo de contenedor.
     _aprender(env, payload)
     _vigilar_metodo(env, payload)
+    # v1.9.13: la memoria de lecturas de los trackers, para los sellos sin
+    # posición. Con cualquier valor de los interruptores.
+    _memorizar_posicion_tracker(env, payload, ingest_id)
 
     opciones = opciones_efectivas(module_options)
     # Antes de los filtros: el historial se alimenta aunque el evento no se envíe.
@@ -819,6 +980,17 @@ def _procesar(payload, env: str, module_options, ingest_id: str) -> list[RCCanon
         for evento, *_ in candidatos:
             evento.admite_sin_posicion = True
 
+    # v1.9.13 (D): un sello sin posición toma la REAL de su tracker, si hay una
+    # lectura dentro de la ventana. Antes del contrato: con posición, ya no es
+    # un evento sin posición. Se compara con la fecha que va a RC (en un
+    # cierre, RecoveredAlertDate).
+    resolucion = None
+    if opciones["posicion_padre_sellos"] and _califica_posicion_del_tracker(payload):
+        resolucion = _posicion_del_tracker(env, payload, candidatos[0][0].date or _fecha(payload), opciones)
+        if resolucion.usada:
+            for evento, *_ in candidatos:
+                posicion_vinculada.aplicar(evento, resolucion)
+
     # Validación del contrato ANTES de registrar las claves: un evento
     # descartado por falta de datos no tiene que contar como "ya visto".
     validos = filtrar_validos([c[0] for c in candidatos], PROVEEDOR, env)
@@ -832,8 +1004,15 @@ def _procesar(payload, env: str, module_options, ingest_id: str) -> list[RCCanon
             continue
         if nota:
             logger.info(f"[TIVE-{env}] {nota} | {_identidad(payload)}")
-        if resultado_velocidad is not None:
+        if resolucion is not None and resolucion.usada:
+            # Velocidad 1 con su detalle, ya puestos: la posición es de otro
+            # equipo y no entra a ningún historial.
+            pass
+        elif resultado_velocidad is not None:
             evento.speed = float(resultado_velocidad.valor)
             evento.detalle_velocidad = resultado_velocidad.detalle()
+        if resolucion is not None:
+            # Solo por los que salen: un duplicado no repite la línea.
+            _linea_posicion_del_tracker(env, resolucion, evento)
         salida.append(evento)
     return salida

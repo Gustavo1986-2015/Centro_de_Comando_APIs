@@ -13,6 +13,11 @@ eventos. Tiene que sobrevivir a un reinicio por dos razones medidas:
     para estimar su velocidad contra la lectura anterior en el tiempo. Tiene
     que sobrevivir a un reinicio: sin él, la primera posición de cada equipo
     después de reiniciar saldría "sin posición previa".
+  - POSICIONES DE TRACKERS (v1.9.13): las últimas lecturas reales de cada
+    tracker por IMEI, para darle a un sello sin posición la de su tracker
+    (app/core/posicion_vinculada.py). Un corte de sello puede llegar horas
+    después de la lectura del tracker: también tiene que sobrevivir a un
+    reinicio.
   - VISTOS: Tive entrega "al menos una vez". La actualización de una alerta
     abierta de J392825 se reenvió 9 veces a lo largo de 5 horas el 01/10. Una
     deduplicación en memoria la volvería a enviar después de cada reinicio.
@@ -104,6 +109,16 @@ def _conexion(env: str) -> sqlite3.Connection:
             " equipo TEXT NOT NULL, momento TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,"
             " metodo TEXT, precision_m REAL, valor INTEGER NOT NULL, detalle TEXT NOT NULL,"
             " guardado REAL NOT NULL, PRIMARY KEY (equipo, momento, lat, lon))"
+        )
+        # v1.9.13: últimas posiciones reales de cada tracker (por IMEI), para
+        # darle a un sello sin posición la de su tracker. Se alimenta con TODA
+        # posición de tracker con coordenadas, se envíe o no. Momento como en
+        # velocidad_historial. Solo agrega: una imagen anterior no la mira.
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS posiciones_trackers ("
+            " imei TEXT NOT NULL, momento TEXT NOT NULL, patente TEXT,"
+            " lat REAL NOT NULL, lon REAL NOT NULL, metodo TEXT, ingest_id TEXT,"
+            " guardado REAL NOT NULL, PRIMARY KEY (imei, momento))"
         )
         _quitar_tabla_de_cola_vacia(con, ruta)
         con.commit()
@@ -337,6 +352,45 @@ def guardar_lectura(env: str, equipo: str, lectura, valor: int, detalle: dict) -
             (equipo, equipo, HISTORIAL_POR_EQUIPO),
         )
         con.commit()
+
+
+# ── Posiciones de trackers (v1.9.13) ────────────────────────────────────────
+
+# Lecturas que se guardan por tracker: las más recientes en el tiempo.
+POSICIONES_POR_TRACKER = 20
+
+
+def guardar_posicion_tracker(env: str, imei: str, patente: str | None, momento: datetime,
+                             lat: float, lon: float, metodo: str | None, ingest_id: str | None) -> None:
+    """
+    Agrega la lectura (la primera de ese momento queda) y deja solo las
+    POSICIONES_POR_TRACKER más recientes en el tiempo.
+    """
+    with _lock:
+        con = _conexion(env)
+        con.execute(
+            "INSERT OR IGNORE INTO posiciones_trackers"
+            " (imei, momento, patente, lat, lon, metodo, ingest_id, guardado)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (imei, _momento_texto(momento), patente, lat, lon, metodo, ingest_id, time.time()),
+        )
+        con.execute(
+            "DELETE FROM posiciones_trackers WHERE imei = ? AND momento NOT IN ("
+            " SELECT momento FROM posiciones_trackers WHERE imei = ? ORDER BY momento DESC LIMIT ?)",
+            (imei, imei, POSICIONES_POR_TRACKER),
+        )
+        con.commit()
+
+
+def posiciones_tracker(env: str, imei: str) -> list:
+    """Las lecturas guardadas del tracker, como `posicion_vinculada.Lectura`, en orden de tiempo."""
+    from app.core.posicion_vinculada import Lectura
+    with _lock:
+        filas = _conexion(env).execute(
+            "SELECT momento, lat, lon, metodo, ingest_id, patente FROM posiciones_trackers"
+            " WHERE imei = ? ORDER BY momento", (imei,)
+        ).fetchall()
+    return [Lectura(datetime.fromisoformat(f[0]), f[1], f[2], f[3], f[4], f[5]) for f in filas]
 
 
 # ── Duplicados ───────────────────────────────────────────────────────────────

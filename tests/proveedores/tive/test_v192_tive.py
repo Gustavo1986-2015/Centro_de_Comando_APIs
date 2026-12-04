@@ -298,10 +298,12 @@ def test_los_valores_por_defecto():
     # v1.9.4 suma "resolver_nombres_api", v1.9.5 "posiciones_equipos" y
     # v1.9.10 "velocidad_equipos", los tres apagados por defecto. v1.9.11
     # "enviar_sin_posicion", ENCENDIDO por defecto (decisión del usuario).
+    # v1.9.13 "posicion_padre_sellos", ENCENDIDO (aprobado por el usuario), y
+    # su ventana de 30 minutos.
     assert modulo.opciones_efectivas(None) == {
         "posiciones_terceros": True, "alertas_beacons": True, "alertas_trackers": False,
         "resolver_nombres_api": False, "posiciones_equipos": False, "velocidad_equipos": False,
-        "enviar_sin_posicion": True,
+        "enviar_sin_posicion": True, "posicion_padre_sellos": True, "ventana_posicion_padre_min": 30,
     }
 
 
@@ -682,8 +684,11 @@ def test_los_interruptores_se_ven_y_se_guardan_desde_el_panel(app_tive):
     assert tive["module_options"] == {"posiciones_terceros": True, "alertas_beacons": True,
                                       "alertas_trackers": False, "resolver_nombres_api": False,
                                       "posiciones_equipos": False, "velocidad_equipos": False,
-                                      "enviar_sin_posicion": True}   # v1.9.11
-    assert set(tive["module_options_labels"]) == set(tive["module_options"])
+                                      "enviar_sin_posicion": True,   # v1.9.11
+                                      "posicion_padre_sellos": True,
+                                      "ventana_posicion_padre_min": 30}   # v1.9.13
+    # Los interruptores tienen texto corto; el parámetro numérico, solo detalle.
+    assert set(tive["module_options_labels"]) == set(tive["module_options"]) - {"ventana_posicion_padre_min"}
     protrack = next(c for c in configs if c["provider_name"] == "PROTRACK")
     assert protrack["modulo_dedicado"] is False and "module_options" not in protrack
 
@@ -699,11 +704,19 @@ def test_los_interruptores_se_ven_y_se_guardan_desde_el_panel(app_tive):
     assert tive["module_options"] == {"posiciones_terceros": True, "alertas_beacons": False,
                                       "alertas_trackers": True, "resolver_nombres_api": False,
                                       "posiciones_equipos": False, "velocidad_equipos": False,
-                                      "enviar_sin_posicion": True}   # v1.9.11
+                                      "enviar_sin_posicion": True,   # v1.9.11
+                                      "posicion_padre_sellos": True,
+                                      "ventana_posicion_padre_min": 30}   # v1.9.13
 
     r = app_tive.post("/api/config", json=[_actualizacion(tive, {"inventado": True})])
     assert r.status_code == 400
     r = app_tive.post("/api/config", json=[_actualizacion(tive, {"alertas_trackers": "si"})])
+    assert r.status_code == 400
+    # v1.9.13: la ventana es un entero de 5 a 120; un interruptor no acepta números.
+    for malo in (4, 121, "30", 30.5, True):
+        r = app_tive.post("/api/config", json=[_actualizacion(tive, {"ventana_posicion_padre_min": malo})])
+        assert r.status_code == 400 and "ventana_posicion_padre_min" in r.text, malo
+    r = app_tive.post("/api/config", json=[_actualizacion(tive, {"posicion_padre_sellos": 1})])
     assert r.status_code == 400
     r = app_tive.post("/api/config", json=[_actualizacion(protrack, {"alertas_trackers": True})])
     assert r.status_code == 400

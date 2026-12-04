@@ -7,6 +7,9 @@ from app.models.db_models import NormalizedRCEvent
 from app.core.queue_interface import MessageQueueInterface
 
 import asyncio
+import logging
+
+logger = logging.getLogger(__name__)
 
 # ─── Piso del umbral de rescate de eventos atascados ─────────────────────────
 # El reaper devuelve a 'pending' los eventos que llevan demasiado tiempo en
@@ -198,6 +201,30 @@ class SQLiteQueue(MessageQueueInterface):
                     "updated_at": now_utc
                 }) for u in updates]
                 db.bulk_update_mappings(NormalizedRCEvent, mappings)
+        if updates:
+            self._avisar_alertas_sin_posicion(provider, env, updates)
+
+    def _avisar_alertas_sin_posicion(self, provider: str, env: str, updates: List[dict]) -> None:
+        """
+        v1.9.13 (B): confirmado el envío, una línea con el idJob por cada alerta
+        que salió sin posición. Después de marcar y en su propia sesión: un
+        error acá nunca deshace el marcado. Solo lee.
+        """
+        from app.core import alertas_sin_posicion
+        try:
+            ids = [u["event_id"] for u in updates]
+            with session_context(provider, env) as db:
+                filas = db.query(NormalizedRCEvent).filter(
+                    NormalizedRCEvent.id.in_(ids),
+                    NormalizedRCEvent.latitude.is_(None),
+                    NormalizedRCEvent.longitude.is_(None),
+                ).all()
+                if filas:
+                    alertas_sin_posicion.avisar_enviadas(
+                        provider, env, filas,
+                        {u["event_id"]: (u.get("job_id"), u.get("estado", "sent")) for u in updates})
+        except Exception as e:
+            logger.warning(f"No se pudo revisar si se enviaron alertas sin posición en {provider}/{env}: {e}")
 
     async def mark_batch_as_sent(self, provider: str, env: str, updates: List[dict]) -> None:
         await asyncio.to_thread(self._mark_batch_as_sent_sync, provider, env, updates)
