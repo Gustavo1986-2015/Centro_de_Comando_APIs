@@ -82,5 +82,9 @@ class NormalizedRCEvent(Base):
     # guardado al enviar; en simulado, el que se habría enviado. NULL en las
     # filas de antes de v1.9.11 y en las que todavía no se intentaron.
     rc_payload = Column(Text, nullable=True)
+    # v1.9.13: de dónde salió la posición cuando NO es del propio equipo (un
+    # sello con la de su tracker, app/core/posicion_vinculada.py). JSON. NULL
+    # para todo lo demás. No viaja a RC.
+    posicion_origen = Column(Text, nullable=True)
     retry_count = Column(Integer, default=0)
     next_retry_at = Column(DateTime(timezone=True), nullable=True)

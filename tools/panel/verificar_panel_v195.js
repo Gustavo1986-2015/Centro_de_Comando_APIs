@@ -124,7 +124,7 @@ global.currentConfigs = [];
 global._opcionesModuloAbiertas = new Set();
 global._COLUMNAS_CONFIG = 15;
 for (const n of ['_escapeHtml', '_anchoUsuarioRc', '_escAttr', '_selectorMotorCola', 'esPull', '_celdaClaveWebhook', '_modoAuthWebhook', '_selectorAuthWebhook',
-                 '_leerAuthWebhook', '_opcionesDeModulo', '_credencialesDeModulo', '_leerCredencialesDeModulo',
+                 '_leerAuthWebhook', '_opcionesDeModulo', '_esParametroNumerico', '_credencialesDeModulo', '_leerCredencialesDeModulo',
                  '_leerOpcionesDeModulo', '_selectorCeros', '_botonOpcionesDeModulo', 'loadConfig', 'saveConfig']) {
   cargar(n);
 }

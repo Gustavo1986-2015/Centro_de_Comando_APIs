@@ -17,6 +17,8 @@ from app.providers.tive import modulo as tive
 from tests.proveedores.tive.test_v195_yaml_tive import YAML as YAML_TIVE_V195, _filas, auth, cliente  # noqa: F401
 
 NO_POR_DEFECTO = {clave: not valor for clave, valor in tive.INTERRUPTORES.items()}
+# v1.9.13: el parámetro numérico también viaja ida y vuelta.
+NO_POR_DEFECTO["ventana_posicion_padre_min"] = 45
 
 
 def _sesion():
@@ -85,7 +87,7 @@ def test_ida_y_vuelta_de_interruptores_opcion_0_0_y_retencion_de_descartes(clien
     texto = _exportar(cliente, auth)
     datos = yaml.safe_load(texto)
     prov = {(p["nombre"], p["entorno"]): p for p in datos["proveedores"]}
-    assert prov[("tive", "prod")]["opciones_modulo"] == NO_POR_DEFECTO, "viajan los 7, también los nuevos"
+    assert prov[("tive", "prod")]["opciones_modulo"] == NO_POR_DEFECTO, "viajan todos, también los nuevos"
     assert prov[("tive", "prod")]["opciones_modulo"]["enviar_sin_posicion"] is False
     assert prov[("tive", "prod")]["opciones_modulo"]["velocidad_equipos"] is True
     assert prov[("schmitz", "prod")]["coordenadas_cero"] == "filtrar"
@@ -95,7 +97,7 @@ def test_ida_y_vuelta_de_interruptores_opcion_0_0_y_retencion_de_descartes(clien
 
     # Todo distinto en la base…
     _preparar({}, contrato.CEROS_ENVIAR, 10, 90_000)
-    assert _vigente()["tive"] == tive.INTERRUPTORES
+    assert _vigente()["tive"] == tive.opciones_efectivas(None)
     simulado = cliente.post("/api/config/import/simular", auth=auth,
                             json={"contenido": texto, "sobrescribir": True}).json()
     campos = {c["campo"] for c in simulado["configuracion_general"]}

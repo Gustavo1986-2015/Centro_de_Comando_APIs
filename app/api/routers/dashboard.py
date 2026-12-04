@@ -221,6 +221,21 @@ def _payload_enviado(ev):
         return {"_error": "rc_payload ilegible", "texto": str(texto)[:500]}
 
 
+def _posicion_origen(ev) -> dict | None:
+    """
+    v1.9.13: de dónde salió la posición cuando no es del propio equipo (un
+    sello con la de su tracker), o None.
+    """
+    texto = getattr(ev, "posicion_origen", None)
+    if not texto:
+        return None
+    try:
+        origen = json.loads(texto)
+    except (TypeError, ValueError):
+        return None
+    return origen if isinstance(origen, dict) else None
+
+
 def _detalle_velocidad(ev) -> dict | None:
     """
     v1.9.10: el detalle de la velocidad estimada de Tive (valor, motivo,
@@ -320,7 +335,7 @@ def _totales_del_dia_sync() -> dict:
 
 # Código de posición de Schmitz, medido en sus crudos: "Standard" en 3684 de
 # 6975 payloads; el resto son alarmas (DoorAlarm, IgnitionAlarm, ...).
-_CODIGO_POSICION_SCHMITZ = "Standard"
+_CODIGO_POSICION_SCHMITZ = "Standard"  # v1.9.13: ver app/core/alertas_sin_posicion.py
 
 
 def codigos_de_posicion(p) -> set[str]:
@@ -331,17 +346,12 @@ def codigos_de_posicion(p) -> set[str]:
     lo etiqueta y lo puede filtrar. Cada camino tiene el suyo: Schmitz manda
     "Standard"; un módulo dedicado declara el suyo; una integración del
     Studio usa el código de su regla base.
-    """
-    from app.core.state_dedup import get_base_code
-    from app.providers import registry
 
-    if (p.provider_name or "").lower() == "schmitz":
-        return {_CODIGO_POSICION_SCHMITZ}
-    modulo = registry.modulo_dedicado(p.provider_name)
-    if modulo is not None:
-        return {str(getattr(modulo, "CODIGO_POSICION", "1"))}
-    esquema = p.mapping_schema if isinstance(p.mapping_schema, dict) else {}
-    return {get_base_code(esquema)}
+    v1.9.13: la regla vive en app/core/alertas_sin_posicion.py, que la usa
+    también para clasificar las alertas que salen sin posición.
+    """
+    from app.core.alertas_sin_posicion import codigos_de_posicion as codigos
+    return codigos(p.provider_name, p.mapping_schema)
 
 
 def _fetch_events_for_provider_sync(provider_name, provider_env, status_filter, today_start,
@@ -563,12 +573,17 @@ async def get_stats_data(
                        else contrato.texto_sin_posicion(getattr(ev, 'provider_name', None))
                        if contrato.es_sin_posicion(ev) else "Sin GPS"),
             "sin_posicion": contrato.es_sin_posicion(ev),
+            # v1.9.13: la posición es la de otro equipo (un sello con la de su
+            # tracker): de cuál, qué lectura y con cuánta diferencia.
+            "posicion_origen": _posicion_origen(ev),
             # Tres estados: un dato que el proveedor no mide no es "apagado".
             "ignition": ("N/A" if getattr(ev, 'ignition', None) is None
                          else "ON" if ev.ignition else "OFF"),
             "code": getattr(ev, 'code', "N/A"),
             # Alarma, alerta o cambio de estado: el panel lo etiqueta.
             "es_evento": bool(getattr(ev, 'es_evento', False)),
+            # v1.9.13 (B): alerta que salió sin posición: RC la acepta y la descarta.
+            "alerta_sin_posicion": bool(getattr(ev, 'es_evento', False)) and contrato.es_sin_posicion(ev),
             "course": getattr(ev, 'course', None),
             "altitude": getattr(ev, 'altitude', None),
             "temperature": getattr(ev, 'temperature', None),
@@ -1209,3 +1224,9 @@ async def diagnostico_red_seguridad(_=Depends(verify_dashboard_auth)):
         # reintentador no está progresando.
         "alerta": mas_viejo > 300,
     }
+
+
+# v1.9.13 (B): alertas sin posición de las últimas 24 h. Se monta acá y no en
+# main.py, que no se toca en esta versión.
+from app.api.routers import alertas_sin_posicion_api  # noqa: E402
+router.include_router(alertas_sin_posicion_api.router)

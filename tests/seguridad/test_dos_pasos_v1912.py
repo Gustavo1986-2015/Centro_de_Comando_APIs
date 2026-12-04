@@ -549,6 +549,9 @@ def test_comando_de_emergencia(hub, reloj, caplog, monkeypatch):
     # En el contenedor configura el log como la app; acá lo reconfiguraría
     # encima del de la suite.
     monkeypatch.setattr(logging_config, "setup_logging", lambda: None)
+    # v1.9.13 (C): main() carga el .env de la carpeta del hub; en una copia de
+    # desarrollo con .env no tiene que tocar el entorno de la suite.
+    monkeypatch.setattr(desactivar_dos_pasos, "RUTA_ENV", "no-existe/.env")
     _activar(hub, reloj)
     hub.cookies.clear()
     assert _pide_verificacion(hub.get("/api/seguridad/sesion", auth=AUTH))

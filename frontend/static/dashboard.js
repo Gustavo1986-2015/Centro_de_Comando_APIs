@@ -1537,6 +1537,8 @@
                 let locHtml = `<div style="font-size:0.8rem; color:var(--color-gray); line-height: 1.4;">`;
                 locHtml += `<div>Fecha GPS: <span style="color:var(--color-white); font-weight:bold;">${ev.device_date}</span></div>`;
                 locHtml += `<div>Coords: <span style="color:var(--color-white)">${ev.coords}</span></div>`;
+                // v1.9.13: de dónde salió la posición, o que salió sin posición.
+                locHtml += _marcasDePosicion(ev);
                 locHtml += `<div>Dir: <span style="color:var(--color-white)">${ev.course !== null ? ev.course + '°' : 'N/A'}</span> | Alt: <span style="color:var(--color-white)">${ev.altitude !== null ? ev.altitude + 'm' : 'N/A'}</span></div>`;
                 locHtml += `</div>`;
 
@@ -1657,6 +1659,7 @@ RC Confirma: ${ev.time_received_rc || 'N/A'} ${ev.rc_latency_sec ? ev.rc_latency
                     <div style="display: flex; flex-direction: column; align-items: flex-start;">
                         <span style="color:var(--color-yellow); font-weight:bold;">${ev.chassis || 'N/A'}</span>
                         ${ev.es_evento ? `<span class="etiqueta-evento" title="Alarma o alerta: el código no es el de reporte de posición">⚡ ${_escapeHtml(String(ev.code))}</span>` : ''}
+                        ${ev.alerta_sin_posicion ? '<span class="etiqueta-alerta-sin-posicion" title="Alerta que salió sin posición: RC la acepta y la descarta, no llega a SIMON">⚠ alerta sin posición</span>' : ''}
                         ${ev.serial && ev.serial !== ev.chassis ? `<span style="color:var(--color-gray); font-size: 0.8rem;">IMEI: ${ev.serial}</span>` : ''}
                         ${ev.shipment ? `<span style="color:var(--color-gray); font-size: 0.8rem;" title="Envío">Envío: ${_escapeHtml(String(ev.shipment))}</span>` : ''}
                         <div style="margin-top: 4px; display: flex; gap: 5px;">
@@ -1949,13 +1952,28 @@ RC Confirma: ${ev.time_received_rc || 'N/A'} ${ev.rc_latency_sec ? ev.rc_latency
                 || { clave, grupo: 'Opciones', titulo: etiquetas[clave] || clave, ayuda: '', duplica_rc: false };
             const grupos = (c.module_options_grupos || []).slice();
             claves.forEach(k => { if (!grupos.includes(detalle(k).grupo)) grupos.push(detalle(k).grupo); });
+            // v1.9.13: el texto de la marca ⚠ lo declara el módulo.
+            const avisoDuplica = c.module_options_aviso_duplica || 'Duplica lo que RC ya recibe por otro camino';
             const secciones = grupos.map(grupo => {
                 const items = claves.filter(k => detalle(k).grupo === grupo).map(clave => {
                     const d = detalle(clave);
+                    if (_esParametroNumerico(c, clave)) {
+                        // v1.9.13: parámetro numérico (por ejemplo, la ventana en minutos).
+                        const minimo = Number(d.minimo), maximo = Number(d.maximo);
+                        return `<label class="opcion-modulo opcion-numero" title="${_escAttr(d.ayuda || d.titulo)}">
+                    <input type="number" class="form-control" id="modopt_${c._originalIdx}_${clave}" data-clave="${clave}"
+                           ${Number.isFinite(minimo) ? `min="${minimo}"` : ''} ${Number.isFinite(maximo) ? `max="${maximo}"` : ''} step="1"
+                           value="${Number(opciones[clave])}">
+                    <span class="opcion-texto">
+                        <span class="opcion-titulo">${_escapeHtml(d.titulo)}</span>
+                        ${d.ayuda ? `<span class="opcion-ayuda">${_escapeHtml(d.ayuda)}</span>` : ''}
+                    </span>
+                </label>`;
+                    }
                     return `<label class="opcion-modulo${d.duplica_rc ? ' duplica-rc' : ''}" title="${_escAttr(d.ayuda || d.titulo)}">
                     <input type="checkbox" id="modopt_${c._originalIdx}_${clave}" data-clave="${clave}" ${opciones[clave] ? 'checked' : ''}>
                     <span class="opcion-texto">
-                        <span class="opcion-titulo">${d.duplica_rc ? '<span class="marca-duplica-rc" title="Duplica lo que RC ya recibe por otro camino">⚠</span> ' : ''}${_escapeHtml(d.titulo)}</span>
+                        <span class="opcion-titulo">${d.duplica_rc ? `<span class="marca-duplica-rc" title="${_escAttr(avisoDuplica)}">⚠</span> ` : ''}${_escapeHtml(d.titulo)}</span>
                         ${d.ayuda ? `<span class="opcion-ayuda">${_escapeHtml(d.ayuda)}</span>` : ''}
                     </span>
                 </label>`;
@@ -2005,12 +2023,25 @@ RC Confirma: ${ev.time_received_rc || 'N/A'} ${ev.rc_latency_sec ? ev.rc_latency
             return { client_id: clientId, client_secret: clientSecret || null };
         }
 
+        // v1.9.13: un parámetro numérico del módulo (no un interruptor).
+        function _esParametroNumerico(c, clave) {
+            const d = (c.module_options_detalle || []).find(x => x.clave === clave);
+            if (d && d.tipo) return d.tipo === 'numero';
+            return typeof (c.module_options || {})[clave] === 'number';
+        }
+
         function _leerOpcionesDeModulo(c, idx) {
             if (!c.modulo_dedicado) return null;
             const opciones = {};
             Object.keys(c.module_options || {}).forEach(clave => {
                 const el = document.getElementById(`modopt_${idx}_${clave}`);
-                opciones[clave] = el ? el.checked : !!c.module_options[clave];
+                if (_esParametroNumerico(c, clave)) {
+                    // Entero tal cual: fuera de rango, el servidor lo rechaza con motivo.
+                    const n = el ? Number(el.value) : NaN;
+                    opciones[clave] = Number.isInteger(n) ? n : c.module_options[clave];
+                } else {
+                    opciones[clave] = el ? el.checked : !!c.module_options[clave];
+                }
             });
             return opciones;
         }
@@ -2605,7 +2636,9 @@ RC Confirma: ${ev.time_received_rc || 'N/A'} ${ev.rc_latency_sec ? ev.rc_latency
         function _contenidoEnviadoRC(ev) {
             const nota = ev.sin_posicion
                 ? `${ev.coords}: latitud y longitud van en "0" porque el contrato exige el campo.`
-                : '';
+                : ev.posicion_origen
+                    ? `Latitud y longitud: ${_textoPosicionOrigen(ev.posicion_origen, true)}.`
+                    : '';
             if (!ev.rc_payload) {
                 const titulo = (ev.status === 'pending' || ev.status === 'processing')
                     ? 'Todavía no se envió a RC'
@@ -2635,8 +2668,106 @@ RC Confirma: ${ev.time_received_rc || 'N/A'} ${ev.rc_latency_sec ? ev.rc_latency
                 latencia_rc_seg: ev.rc_latency_sec ?? null,
                 demora_transmision_seg: ev.transmission_latency_sec ?? null,
                 reintentos: ev.retry_count || 0,
+                // v1.9.13: solo si la posición es la de otro equipo.
+                ...(ev.posicion_origen ? { posicion_origen: ev.posicion_origen } : {}),
             };
         }
+
+        // ─── Posición de un equipo vinculado y alertas sin posición (v1.9.13) ─
+        // "posición del tracker T0000001 · 20 min antes"; completo, con la hora
+        // de la lectura, el método y las coordenadas.
+        function _textoPosicionOrigen(o, completo) {
+            if (!o) return '';
+            const equipo = o.patente || o.equipo_id || '?';
+            const dif = Math.round(Number(o.diferencia_min) || 0);
+            const cuando = o.sentido === 'misma hora' ? 'misma hora' : `${dif} min ${o.sentido || ''}`.trim();
+            const base = `posición del ${o.etiqueta || 'equipo vinculado'} ${equipo} · ${cuando}`;
+            if (!completo) return base;
+            const hora = String(o.momento_lectura || '').replace('T', ' ').replace(/(\.\d+)?\+00:00$/, ' UTC');
+            return `${base} (leída ${hora}, ${o.metodo || 'método desconocido'}, ${o.lat}, ${o.lon}; ventana ±${o.ventana_min} min)`;
+        }
+
+        function _marcasDePosicion(ev) {
+            if (ev.posicion_origen) {
+                return `<div><span class="etiqueta-posicion-vinculada" title="${_escAttr(_textoPosicionOrigen(ev.posicion_origen, true))}">📍 ${_escapeHtml(_textoPosicionOrigen(ev.posicion_origen))}</span></div>`;
+            }
+            if (ev.sin_posicion) {
+                return '<div><span class="etiqueta-sin-posicion" title="Salió a RC con latitud y longitud 0: RC la acepta y la descarta">sin posición</span></div>';
+            }
+            return '';
+        }
+
+        let _alertasSinPosicion = null;
+
+        async function cargarAlertasSinPosicion() {
+            try {
+                const res = await fetch('/api/alertas-sin-posicion?horas=24', { cache: 'no-store' });
+                if (!res.ok) return;
+                _alertasSinPosicion = await res.json();
+                renderAlertasSinPosicion();
+            } catch (e) {
+                console.warn('No se pudieron leer las alertas sin posición', e);
+            }
+        }
+
+        function _filasAlertasSinPosicion(alertas) {
+            if (!alertas.length) {
+                return '<tr><td colspan="6" style="color: var(--color-gray);">Ninguna en las últimas 24 h.</td></tr>';
+            }
+            return alertas.map(a => `<tr>
+                <td>${_escapeHtml(String(a.integracion || '').toUpperCase())}</td>
+                <td style="color:var(--color-yellow); font-weight:bold;">${_escapeHtml(a.patente || 'sin patente')}</td>
+                <td><span class="etiqueta-alerta-sin-posicion">⚠ ${_escapeHtml(String(a.codigo))}</span></td>
+                <td>${_escapeHtml(String(a.fecha_lectura || '').replace('T', ' ').replace(/(\.\d+)?\+00:00$/, ''))}</td>
+                <td>${_escapeHtml(a.estado || '')}</td>
+                <td>${_escapeHtml(a.job_id || '—')}</td>
+            </tr>`).join('');
+        }
+
+        function renderAlertasSinPosicion() {
+            const datos = _alertasSinPosicion;
+            if (!datos) return;
+            const total = Number(datos.total) || 0;
+            const valor = document.getElementById('val-alertas-sin-posicion');
+            if (valor) valor.textContent = String(total);
+            const tarjeta = document.getElementById('card-alertas-sin-posicion');
+            if (tarjeta) tarjeta.classList.toggle('con-alertas', total > 0);
+            const filtro = document.getElementById('filtro-alertas-sin-posicion');
+            let elegido = 'all';
+            if (filtro) {
+                elegido = filtro.value || 'all';
+                const opciones = ['all'].concat(datos.integraciones || []);
+                if (!opciones.includes(elegido)) elegido = 'all';
+                filtro.innerHTML = opciones.map(o => `<option value="${_escAttr(o)}" style="color: black; background: white;"${o === elegido ? ' selected' : ''}>${o === 'all' ? 'Todas las integraciones' : _escapeHtml(o.toUpperCase())}</option>`).join('');
+                filtro.value = elegido;
+            }
+            const alertas = (datos.alertas || []).filter(a => elegido === 'all' || a.integracion === elegido);
+            const cuerpo = document.getElementById('tabla-alertas-sin-posicion');
+            if (cuerpo) cuerpo.innerHTML = _filasAlertasSinPosicion(alertas);
+        }
+
+        function exportarAlertasSinPosicion() {
+            const filtro = document.getElementById('filtro-alertas-sin-posicion');
+            const params = new URLSearchParams({ formato: 'csv', horas: '24' });
+            const elegido = filtro ? filtro.value : 'all';
+            if (elegido && elegido !== 'all') {
+                const [proveedor, entorno] = elegido.split('/');
+                params.set('provider', proveedor);
+                params.set('env', entorno);
+            }
+            window.location.href = `/api/alertas-sin-posicion/exportar?${params.toString()}`;
+        }
+
+        function irAAlertasSinPosicion() {
+            const seccion = document.getElementById('seccion-alertas-sin-posicion');
+            if (seccion) seccion.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            if (!document.getElementById('seccion-alertas-sin-posicion')) return;
+            cargarAlertasSinPosicion();
+            setInterval(cargarAlertasSinPosicion, 60000);
+        });
 
         function _eventoReciente(id) {
             return (allRecentEvents || []).find(e => Number(e.id) === Number(id));

@@ -57,3 +57,7 @@ class RCCanonicalModel(BaseModel):
     # este evento (JSON), tomado en rc_soap al enviarlo. En simulado, el que se
     # habría enviado. El worker lo guarda en la columna rc_payload.
     rc_payload: Optional[str] = Field(None, exclude=True, description="Lo entregado a zeep (JSON)")
+    # v1.9.13: la posición no es del propio equipo sino de uno vinculado (un
+    # sello con la de su tracker, app/core/posicion_vinculada.py): de qué
+    # equipo, qué lectura y con cuánta diferencia. No viaja a RC.
+    posicion_origen: Optional[dict] = Field(None, exclude=True, description="De dónde salió la posición")

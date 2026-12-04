@@ -28,6 +28,9 @@ TITULOS_TIVE = {
     "alertas_beacons": "Enviar alertas de sellos (beacons)",
     "alertas_trackers": "Enviar alertas de trackers",
     "enviar_sin_posicion": "Enviar eventos sin posición",
+    # v1.9.13: el interruptor de los sellos y, junto a él, su ventana (numérica).
+    "posicion_padre_sellos": "Sellos sin posición: usar la del tracker del envío",
+    "ventana_posicion_padre_min": "Ventana para la posición del tracker (minutos)",
     "velocidad_equipos": "Calcular velocidad estimada de los equipos",
     "resolver_nombres_api": "Resolver nombres de trackers con la API de Tive",
 }
@@ -43,7 +46,9 @@ def test_tive_declara_cada_interruptor_con_su_grupo_titulo_y_ayuda():
     assert {d["clave"] for d in detalle if d["duplica_rc"]} == {"posiciones_equipos", "alertas_trackers"}
     assert {d["clave"] for d in detalle if d["grupo"] == "Cálculos"} == {"velocidad_equipos", "resolver_nombres_api"}
     for d in detalle:
-        assert "Apagado" in d["ayuda"], f"{d['clave']}: la ayuda dice qué pasa apagado"
+        if d["tipo"] == "interruptor":
+            assert "Apagado" in d["ayuda"], f"{d['clave']}: la ayuda dice qué pasa apagado"
+    assert [d["clave"] for d in detalle if d["tipo"] == "numero"] == ["ventana_posicion_padre_min"]
     assert set(tive.DETALLE_INTERRUPTORES) == set(tive.INTERRUPTORES), "ninguno sin declarar"
 
 
@@ -89,7 +94,8 @@ def test_el_panel_se_dibuja_desde_lo_que_declara_el_modulo_js_real(cliente, auth
     html, boton, ceros = r["resultados"]
     # Secciones en el orden declarado, y credenciales al final.
     assert html.index("<h4>Qué se envía a RC</h4>") < html.index("<h4>Cálculos</h4>") < html.index("<h4>API de Tive</h4>")
-    assert html.count('type="checkbox"') == 7
+    assert html.count('type="checkbox"') == 8
+    assert html.count('type="number"') == 1, "v1.9.13: la ventana, como número"
     for clave, titulo in TITULOS_TIVE.items():
         assert f'id="modopt_4_{clave}"' in html and titulo in html
     # ⚠ solo en los que duplican lo que RC ya recibe.

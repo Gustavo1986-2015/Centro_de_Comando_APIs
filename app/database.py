@@ -3,6 +3,7 @@ from sqlalchemy.orm import sessionmaker, declarative_base
 from contextlib import contextmanager
 import os
 import logging
+import threading
 logger = logging.getLogger(__name__)
 
 
@@ -10,6 +11,8 @@ Base = declarative_base()
 
 _engines = {}
 _sessions = {}
+# v1.9.13: protege la creación de motores (ver get_engine).
+_engines_lock = threading.RLock()
 
 def get_db_url(provider: str, env: str) -> str:
     """Retorna la URL de conexión de SQLite según proveedor y entorno.
@@ -349,6 +352,12 @@ def check_and_migrate_provider_db(provider: str, env: str):
                 # existentes quedan en NULL ("evento anterior a v1.9.11").
                 cursor.execute("ALTER TABLE normalized_rc_events ADD COLUMN rc_payload TEXT")
                 conn.commit()
+            if "posicion_origen" not in columns:
+                # v1.9.13: de dónde salió la posición de un sello que tomó la de
+                # su tracker. Solo agrega: las filas existentes quedan en NULL, y
+                # una imagen anterior ignora la columna.
+                cursor.execute("ALTER TABLE normalized_rc_events ADD COLUMN posicion_origen TEXT")
+                conn.commit()
             if "ingest_id" not in columns:
                 # Sin backfill: las filas viejas quedan en NULL y SQLite admite
                 # múltiples NULL en un índice único. Ver db_models.py.
@@ -426,74 +435,86 @@ def get_engine(provider: str, env: str = "prod"):
     """Devuelve (y crea si no existe) el motor SQLite para el proveedor y entorno dados."""
     key = f"{provider}_{env}"
 
-    if key not in _engines:
-        url = get_db_url(provider, env)
-        engine = create_engine(url, connect_args={"check_same_thread": False})
+    # v1.9.13: un solo hilo crea el motor de cada base. Sin el candado, dos
+    # hilos que pedían la misma base nueva a la vez corrían create_all en
+    # paralelo y el segundo fallaba con "table ... already exists".
+    engine = _engines.get(key)
+    if engine is not None:
+        return engine
+    with _engines_lock:
+        if key not in _engines:
+            url = get_db_url(provider, env)
+            engine = create_engine(url, connect_args={"check_same_thread": False})
         
-        # Habilitar SQLite WAL Mode (Write-Ahead Logging) nativo por conexión
-        @event.listens_for(engine, "connect")
-        def set_sqlite_pragma(dbapi_connection, connection_record):
-            cursor = dbapi_connection.cursor()
-            # WAL mode es persistente — no necesita setearse en cada conexión.
-            # Solo setear si no está ya en WAL (evita race condition bajo carga en Docker).
-            try:
-                cursor.execute("PRAGMA journal_mode=WAL")
-            except Exception:
-                pass  # Ya está en WAL o transient lock — ignorar
-            cursor.execute("PRAGMA synchronous=NORMAL")
-            # 30 segundos, no 3. SQLite en WAL admite UN SOLO escritor por
-            # archivo: el consumidor del webhook insertando y el worker
-            # actualizando estados compiten permanentemente. Con 3 segundos, el
-            # que perdía la carrera FALLABA en vez de esperar, y en el camino
-            # PUSH ese fallo descartaba el lote (ver safety_net.py).
-            # Es mitigación, no solución: reduce la frecuencia del choque pero
-            # no elimina la posibilidad. La red de seguridad es lo que cierra
-            # el agujero.
-            cursor.execute("PRAGMA busy_timeout=30000")
-            cursor.close()
+            # Habilitar SQLite WAL Mode (Write-Ahead Logging) nativo por conexión
+            @event.listens_for(engine, "connect")
+            def set_sqlite_pragma(dbapi_connection, connection_record):
+                cursor = dbapi_connection.cursor()
+                # WAL mode es persistente — no necesita setearse en cada conexión.
+                # Solo setear si no está ya en WAL (evita race condition bajo carga en Docker).
+                try:
+                    cursor.execute("PRAGMA journal_mode=WAL")
+                except Exception:
+                    pass  # Ya está en WAL o transient lock — ignorar
+                cursor.execute("PRAGMA synchronous=NORMAL")
+                # 30 segundos, no 3. SQLite en WAL admite UN SOLO escritor por
+                # archivo: el consumidor del webhook insertando y el worker
+                # actualizando estados compiten permanentemente. Con 3 segundos, el
+                # que perdía la carrera FALLABA en vez de esperar, y en el camino
+                # PUSH ese fallo descartaba el lote (ver safety_net.py).
+                # Es mitigación, no solución: reduce la frecuencia del choque pero
+                # no elimina la posibilidad. La red de seguridad es lo que cierra
+                # el agujero.
+                cursor.execute("PRAGMA busy_timeout=30000")
+                cursor.close()
         
-        # Asegurar que los modelos estén registrados en Base.metadata
-        if provider == "system_config":
-            from app.models.config_models import (ProviderConfig, DailyStat, SystemSettings, ProviderDictionary,
-                                                  SeguridadDosPasos, CodigoRecuperacion)
-            target_tables = [ProviderConfig.__table__, DailyStat.__table__, SystemSettings.__table__, ProviderDictionary.__table__,
-                             # v1.9.12: verificación en dos pasos (tablas nuevas, solo agregan)
-                             SeguridadDosPasos.__table__, CodigoRecuperacion.__table__]
-        else:
-            from app.models.db_models import NormalizedRCEvent
-            target_tables = [NormalizedRCEvent.__table__]
+            # Asegurar que los modelos estén registrados en Base.metadata
+            if provider == "system_config":
+                from app.models.config_models import (ProviderConfig, DailyStat, SystemSettings, ProviderDictionary,
+                                                      SeguridadDosPasos, CodigoRecuperacion)
+                target_tables = [ProviderConfig.__table__, DailyStat.__table__, SystemSettings.__table__, ProviderDictionary.__table__,
+                                 # v1.9.12: verificación en dos pasos (tablas nuevas, solo agregan)
+                                 SeguridadDosPasos.__table__, CodigoRecuperacion.__table__]
+            else:
+                from app.models.db_models import NormalizedRCEvent
+                target_tables = [NormalizedRCEvent.__table__]
             
-        # Crear tablas
-        Base.metadata.create_all(bind=engine, tables=target_tables)
+            # Crear tablas
+            Base.metadata.create_all(bind=engine, tables=target_tables)
 
-        # Índice para purga y estadísticas en bases creadas antes de su
-        # incorporación al modelo. CREATE INDEX IF NOT EXISTS es idempotente.
-        if provider != "system_config":
-            try:
-                with engine.connect() as conn:
-                    conn.exec_driver_sql(
-                        "CREATE INDEX IF NOT EXISTS idx_status_created "
-                        "ON normalized_rc_events (status, created_at)"
-                    )
-                    conn.commit()
-            except Exception as e:
-                logger.warning(f"No se pudo crear idx_status_created en {provider}/{env}: {e}")
+            # Índice para purga y estadísticas en bases creadas antes de su
+            # incorporación al modelo. CREATE INDEX IF NOT EXISTS es idempotente.
+            if provider != "system_config":
+                try:
+                    with engine.connect() as conn:
+                        conn.exec_driver_sql(
+                            "CREATE INDEX IF NOT EXISTS idx_status_created "
+                            "ON normalized_rc_events (status, created_at)"
+                        )
+                        conn.commit()
+                except Exception as e:
+                    logger.warning(f"No se pudo crear idx_status_created en {provider}/{env}: {e}")
         
-        # Migración automática
-        if provider == "system_config":
-            check_and_migrate_db()
-        else:
-            check_and_migrate_provider_db(provider, env)
+            # Migración automática
+            if provider == "system_config":
+                check_and_migrate_db()
+            else:
+                check_and_migrate_provider_db(provider, env)
             
-        _engines[key] = engine
-        _sessions[key] = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-        if provider == "system_config":
-            # Todo cambio de modo simulado queda en la consola, venga de donde
-            # venga (v1.9.5). Ver app/core/modo_simulado.py.
-            from app.core import modo_simulado
-            modo_simulado.instalar(_sessions[key])
+            fabrica = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+            if provider == "system_config":
+                # Todo cambio de modo simulado queda en la consola, venga de donde
+                # venga (v1.9.5). Ver app/core/modo_simulado.py.
+                from app.core import modo_simulado
+                modo_simulado.instalar(fabrica)
+            # v1.9.13: el motor se publica último. Otro hilo que lo encuentre en
+            # _engines (sin pasar por el candado) ya tiene su sesión lista.
+            _sessions[key] = fabrica
+            _engines[key] = engine
+        else:
+            engine = _engines[key]
 
-    return _engines[key]
+    return engine
 
 def get_session(provider: str, env: str = "prod"):
     """Devuelve una nueva sesión para la BD del proveedor/entorno."""

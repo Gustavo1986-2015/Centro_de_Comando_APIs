@@ -12,7 +12,7 @@ from app.core import latencia, provider_health
 from app.core.rate_limit import check_rate_limit
 from app.models.db_models import NormalizedRCEvent
 from app.core.auditor import log_raw_payload
-from app.core import admision, descartes, safety_net, webhook_auth
+from app.core import admision, alertas_sin_posicion, descartes, safety_net, webhook_auth
 from app.core.crypto import decrypt
 from app.core.auth_alerts import registrar_rechazo
 from app.providers import registry
@@ -124,6 +124,12 @@ def _detalle_velocidad(evento) -> str | None:
     return json.dumps(detalle, ensure_ascii=False) if detalle else None
 
 
+def _posicion_origen(evento) -> str | None:
+    """v1.9.13: de dónde salió una posición que no es del propio equipo, en JSON, o None."""
+    origen = getattr(evento, "posicion_origen", None)
+    return json.dumps(origen, ensure_ascii=False) if origen else None
+
+
 def _save_dynamic_events(provider_name, env, canonical_events, payload, ingest_id=None):
     """
     Guarda eventos de manera síncrona, diseñado para ser ejecutado en ThreadPool.
@@ -164,6 +170,7 @@ def _save_dynamic_events(provider_name, env, canonical_events, payload, ingest_i
                 vehicle_brand=canonical_event.vehicle_brand,
                 vehicle_model=canonical_event.vehicle_model,
                 velocidad_detalle=_detalle_velocidad(canonical_event),
+                posicion_origen=_posicion_origen(canonical_event),
                 retry_count=0,
                 next_retry_at=None
             ))
@@ -175,6 +182,8 @@ def _save_dynamic_events(provider_name, env, canonical_events, payload, ingest_i
         raise
     finally:
         db_provider.close()
+    # v1.9.13 (B): ya encoladas, cada alerta que sale sin posición, en consola.
+    alertas_sin_posicion.avisar_encoladas(provider_name, env, canonical_events)
 
 @router.post("/{provider_name}")
 async def dynamic_webhook_receive(
@@ -450,6 +459,7 @@ async def persistir_desde_red_de_seguridad(provider: str, env: str,
         raise ValueError(f"{provider}/{env} ya no tiene esquema de mapeo configurado")
 
     filas = []
+    eventos_lote = []
     for payload, iid in lote:
         if modulo is not None:
             eventos = modulo.procesar(payload, env, opciones_modulo, iid)
@@ -472,7 +482,9 @@ async def persistir_desde_red_de_seguridad(provider: str, env: str,
                 "vehicle_type": ev.vehicle_type, "vehicle_brand": ev.vehicle_brand,
                 "vehicle_model": ev.vehicle_model, "retry_count": 0,
                 "velocidad_detalle": _detalle_velocidad(ev),
+                "posicion_origen": _posicion_origen(ev),
             })
+            eventos_lote.append(ev)
 
     if not filas:
         # El mapeo no produjo eventos (p. ej. sin traducción de patente). Se
@@ -502,4 +514,7 @@ async def persistir_desde_red_de_seguridad(provider: str, env: str,
     insertados = await asyncio.to_thread(_insertar)
     if insertados:
         provider_health.report_events_in(provider, env, insertados)
+        # v1.9.13 (B): como en la recepción. Un reintento de algo que ya había
+        # entrado puede repetir la línea: es solo aviso.
+        alertas_sin_posicion.avisar_encoladas(provider, env, eventos_lote)
     return insertados

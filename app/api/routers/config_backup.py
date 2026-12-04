@@ -692,11 +692,23 @@ def _validar_proveedor(prov: dict, posicion: int):
 
     opciones = prov.get("opciones_modulo")
     if isinstance(opciones, dict):
-        no_booleanas = sorted(k for k, v in opciones.items() if not isinstance(v, bool))
+        # v1.9.13: un módulo puede declarar parámetros numéricos (PARAMETROS):
+        # esos van como enteros dentro de su rango; el resto, true o false.
+        nombre = prov.get("nombre")
+        modulo = registry.modulo_dedicado(nombre) if isinstance(nombre, str) else None
+        parametros = (getattr(modulo, "PARAMETROS", None) or {}) if modulo is not None else {}
+        no_booleanas = sorted(k for k, v in opciones.items() if k not in parametros and not isinstance(v, bool))
         if no_booleanas:
             raise HTTPException(
                 status_code=400,
                 detail=f"En {etiqueta}, 'opciones_modulo' {no_booleanas} tienen que ser true o false.",
+            )
+        fuera = registry.errores_de_opciones(modulo, {k: v for k, v in opciones.items() if k in parametros}) \
+            .get("fuera_de_rango") if parametros else None
+        if fuera:
+            raise HTTPException(
+                status_code=400,
+                detail=f"En {etiqueta}, 'opciones_modulo' {fuera} tienen que ser números enteros dentro de su rango.",
             )
 
     ceros = prov.get("coordenadas_cero")

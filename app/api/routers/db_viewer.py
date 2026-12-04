@@ -114,7 +114,8 @@ _TABLAS_CONFIG = {"provider_config", "provider_dictionary", "daily_stats", "syst
 _TABLAS_PROVEEDOR = {"normalized_rc_events"}
 # Base de estado de Tive: app/providers/tive/estado.py (_conexion).
 _TABLAS_ESTADO_TIVE = {"pares", "vistos", "tramos_pendientes", "consultas",
-                       "velocidad_historial"}   # v1.9.10: historial de la velocidad estimada
+                       "velocidad_historial",   # v1.9.10: historial de la velocidad estimada
+                       "posiciones_trackers"}   # v1.9.13: lecturas de trackers para los sellos sin posición
 _TABLAS_INTERNAS = {"sqlite_sequence"}
 # Registro de descartes: app/core/descartes.py (db/descartes.db).
 ARCHIVO_DESCARTES = "descartes.db"

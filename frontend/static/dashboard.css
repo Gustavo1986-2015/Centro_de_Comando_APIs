@@ -173,7 +173,7 @@
 
         @media (min-width: 1200px) {
             .stats-grid {
-                grid-template-columns: repeat(7, 1fr);
+                grid-template-columns: repeat(8, 1fr);   /* v1.9.13: + alertas sin posición */
             }
         }
 
@@ -1900,6 +1900,28 @@ body.compact-mode .mock-banner { padding: 0.5rem 0.9rem; font-size: 0.78rem; }
     border: 1px solid rgba(251, 191, 36, 0.4);
     white-space: nowrap;
 }
+
+/* v1.9.13: sin posición, alerta sin posición y posición de un equipo vinculado. */
+.etiqueta-sin-posicion, .etiqueta-alerta-sin-posicion, .etiqueta-posicion-vinculada {
+    display: inline-block;
+    margin-top: 3px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+.etiqueta-sin-posicion { color: var(--color-gray); background: rgba(148, 163, 184, 0.12);
+    border: 1px solid rgba(148, 163, 184, 0.45); }
+.etiqueta-alerta-sin-posicion { color: var(--color-red); background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.5); }
+.etiqueta-posicion-vinculada { color: #38bdf8; background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.45); }
+/* La tarjeta se resalta con al menos una alerta sin posición. */
+.card-alertas-sin-posicion { border-top: 4px solid var(--card-border); }
+.card-alertas-sin-posicion.con-alertas { border-top-color: var(--color-red); background: rgba(239, 68, 68, 0.08); }
+.card-alertas-sin-posicion.con-alertas .card-value { color: var(--color-red); }
+.opcion-modulo.opcion-numero input[type="number"] { width: 5.5rem; flex: 0 0 auto; }
 
 /* Interruptores de un módulo dedicado (Tive) en la tabla de configuración. */
 /* v1.9.11: panel "Opciones de <proveedor>" debajo de la fila, en grilla. */

@@ -10,15 +10,40 @@ Borra el secreto, los códigos de recuperación y la llave de las sesiones, y
 deja la verificación apagada (el panel vuelve a pedir solo la contraseña). El
 hub en marcha lo toma en 5 segundos como mucho, sin reiniciar. Queda un
 CRITICAL en el log. Se puede volver a activar desde el panel.
+
+v1.9.13 (C): corrido FUERA de Docker (python -m app.tools.desactivar_dos_pasos
+desde la carpeta del hub) carga el .env de la carpeta del hub como la app, sin
+pisar las variables que ya estén en el entorno. Dentro del contenedor las
+variables ya vienen del docker-compose y no hay .env: no cambia nada.
 """
 import logging
+import os
 import sys
+
+# El .env de la carpeta del hub: el mismo que encuentra la app al arrancar
+# (rc_soap hace load_dotenv() buscando hacia arriba desde app/).
+RUTA_ENV = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), ".env")
+
+
+def cargar_env(ruta: str | None = None) -> bool:
+    """
+    Carga el .env sin pisar lo que ya está en el entorno (override=False, como
+    la app). True si había archivo. No muestra ningún valor.
+    """
+    from dotenv import load_dotenv
+    ruta = ruta or RUTA_ENV
+    if not os.path.isfile(ruta):
+        return False
+    load_dotenv(ruta, override=False)
+    return True
 
 
 def main() -> int:
+    hay_env = cargar_env()
     from app.core.logging_config import setup_logging
     setup_logging()
     log = logging.getLogger("app.tools.desactivar_dos_pasos")
+    log.info(f"Variables de entorno: {'se cargó ' + RUTA_ENV + ' (sin pisar las ya definidas)' if hay_env else 'sin .env, solo las del entorno'}.")
 
     from app.core import dos_pasos
     try:
